@@ -53,10 +53,8 @@ namespace Vtcong.FSM
 		/// </summary>
 		public void AddAction (FSMAction action)
 		{
-			if (actions.Contains (action)) {
-				Debug.LogWarning ("This state already contains " + action);
-				return;
-			}
+			// constructor của FSMAction đã tự gọi AddAction, nên gọi lại lần nữa thì bỏ qua
+			if (actions.Contains (action)) return;
 
 			if (action.GetOwner () != this) {
 				Debug.LogWarning ("This state doesn't own " + action);

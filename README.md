@@ -33,10 +33,15 @@ public class IdleAction : FSMAction
 var fsm = new FSM("Enemy");
 var idle = fsm.AddState(0);
 var chase = fsm.AddState(1);
-idle.AddAction(new IdleAction(idle));
+new IdleAction(idle); // constructor của FSMAction tự thêm action vào state
 idle.AddTransition(10, chase);
 fsm.Start(0);
 
 fsm.Update(Time.deltaTime);
 fsm.SendEvent(10);
 ```
+
+- Gọi `SendEvent`/`ChangeToState` trong `OnEnter` hoặc `OnExit` được xếp hàng, chạy sau khi lần
+  chuyển hiện tại xong: mọi action của state mới đều nhận `OnEnter` trước.
+- `GetCurrentState()` trả 0 khi chưa `Start`; dùng `HasCurrentState` nếu có state id 0.
+- `Destroy()` gọi `OnDestroy` cho action ở mọi state.

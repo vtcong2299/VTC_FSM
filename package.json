@@ -1,6 +1,6 @@
 {
   "name": "com.vtcong.fsm",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "displayName": "VTC FSM",
   "description": "May trang thai FSM, FSMState, FSMAction.",
   "unity": "2021.3",

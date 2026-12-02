@@ -1,249 +1,193 @@
-﻿using UnityEngine;
-using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace Vtcong.FSM
 {
 	///<summary>
-	/// This is the main engine of our FSM, without this, you won't be
-	/// able to use FSM States and FSM Actions.
+	/// Máy trạng thái: gồm các FSMState, mỗi state có các FSMAction và bảng chuyển state theo event id.
 	///</summary>
 	public class FSM
 	{
+		private const int MaxChainedTransitions = 32;
+
 		private readonly string name;
 		public FSMState currentState;
 		public FSMState previousState;
 		private readonly Dictionary<int, FSMState> stateMap;
 
-		public string Name
-		{
-			get
-			{
-				return name;
-			}
-		}
+		// đổi state yêu cầu trong lúc đang OnEnter/OnExit được xếp hàng, chạy sau khi lần chuyển hiện tại xong
+		private readonly Queue<(int EventId, FSMState State)> pending = new Queue<(int, FSMState)>();
+		private bool transitioning;
 
-		private delegate void StateActionProcessor(FSMAction action);
+		public string Name => name;
 
-		/// <summary>
-		/// This gets all the actions that is inside the state and loop them.
-		/// </summary>
-		/// <param name="state">State.</param>
-		/// <param name="actionProcessor">Action processor.</param>
-		private void ProcessStateAction(FSMState state, StateActionType actionType, float dt = 0)//, Action<FSMAction> actionProcessor)
-		{
-			FSMState currentStateOnInvoke = this.currentState;
-			List<FSMAction> actions = state.GetActions();
+		/// <summary>FSM đã Start và đang ở một state.</summary>
+		public bool HasCurrentState => currentState != null;
 
-			//foreach (FSMAction action in actions)
-			for (int i = 0; i < actions.Count; i++)
-			{
-				if (this.currentState != currentStateOnInvoke)
-				{
-					break;
-				}
-				switch (actionType)
-				{
-					case StateActionType.OnEnter:
-						actions[i].OnEnter();
-						break;
-					case StateActionType.OnExit:
-						if (this.currentState != currentStateOnInvoke)
-							Debug.LogError("State cannont be changed on exit of the specified state");
-
-						actions[i].OnExit();
-						break;
-					case StateActionType.OnUpdate:
-						actions[i].OnUpdate(dt);
-						break;
-					case StateActionType.OnFixUpdate :
-						actions[i].OnFixUpdate(dt);
-						break;
-					case StateActionType.OnDestroy:
-						actions[i].OnDestroy();
-						break;
-				}
-			}
-		}
-
-		public FSMState AddState(int name)
-		{
-			if (stateMap.ContainsKey(name))
-			{
-				Debug.LogWarning("The FSM already contains: " + name);
-				return null;
-			}
-
-			FSMState newState = new FSMState(name, this);
-			stateMap[name] = newState;
-			return newState;
-		}
-
-		///<summary>
-		/// This is the constructor that will initialize the FSM and give it
-		/// a unique name or id.
-		///</summary>
 		public FSM(string name)
 		{
 			this.name = name;
-			this.currentState = null;
-			this.previousState = null;
 			stateMap = new Dictionary<int, FSMState>();
 		}
 
-		///<summary>
-		/// This initializes the FSM. We can indicate the starting State of
-		/// the Object that has an FSM.
-		///</summary>
+		/// <summary>Thêm state. Id đã tồn tại thì cảnh báo và trả về state cũ.</summary>
+		public FSMState AddState(int id)
+		{
+			if (stateMap.TryGetValue(id, out var existing))
+			{
+				Debug.LogWarning($"[FSM {name}] Đã có state {id}.");
+				return existing;
+			}
+
+			var state = new FSMState(id, this);
+			stateMap[id] = state;
+			return state;
+		}
+
+		///<summary>Vào state đầu tiên.</summary>
 		public void Start(int stateId)
 		{
-			if (!stateMap.ContainsKey(stateId))
+			if (!stateMap.TryGetValue(stateId, out var state))
 			{
-				Debug.LogWarning("The FSM doesn't contain: " + stateId);
+				Debug.LogError($"[FSM {name}] Không có state {stateId}.");
 				return;
 			}
 
-			ChangeToState(stateMap[stateId]);
+			ChangeToState(state);
 		}
 
 		///<summary>
-		/// This changes the state of the Object. This also calls the exit
-		/// state before doing the next state.
+		/// Gọi OnExit của state hiện tại rồi OnEnter của state mới. Gọi trong lúc đang OnEnter/OnExit thì
+		/// lần đổi state này được chạy ngay sau khi lần chuyển hiện tại xong.
 		///</summary>
 		public void ChangeToState(FSMState state)
 		{
-			if (this.currentState != null)
+			if (state == null)
 			{
-				ExitState(this.currentState);
+				Debug.LogError($"[FSM {name}] ChangeToState(null).");
+				return;
 			}
-			this.previousState = currentState;
-			this.currentState = state;
-			EnterState(this.currentState);
+
+			pending.Enqueue((0, state));
+			if (!transitioning) RunPending();
 		}
 
-		///<summary>
-		/// This changes the state of the Object. It is not advisable to
-		/// call this to change state.
-		///</summary>
+		///<summary>Chỉ gọi OnEnter của các action trong state, không đổi state hiện tại. Nên dùng ChangeToState.</summary>
 		public void EnterState(FSMState state)
 		{
-#if UNITY_EDITOR
-			//Debug.Log("Enter to State: " + state.GetId());
-#endif
-			ProcessStateAction(state, StateActionType.OnEnter);
-			//, (FSMAction action) =>
-			//{
-			//	action.OnEnter();
-			//});
+			var actions = state.GetActions();
+			for (var i = 0; i < actions.Count; i++) actions[i].OnEnter();
 		}
 
-		private void ExitState(FSMState state)
-		{
-			FSMState currentStateOnInvoke = this.currentState;
-
-			ProcessStateAction(state, StateActionType.OnExit);
-			//, (FSMAction action) =>
-			//{
-
-			//	if (this.currentState != currentStateOnInvoke)
-			//		Debug.LogError("State cannont be changed on exit of the specified state");
-
-			//	action.OnExit();
-			//});
-		}
-
-		///<summary>
-		/// Call this under a MonoBehaviour's Update.
-		///</summary>
-		public void Update(float dt)
-		{
-			if (this.currentState == null)
-				return;
-
-			ProcessStateAction(this.currentState, StateActionType.OnUpdate, dt);
-			//, (FSMAction action) =>
-			//{
-			//	action.OnUpdate();
-			//});
-		}
-
-		public void FixUpdate(float dt)
-		{
-			if (this.currentState == null)
-				return;
-
-			ProcessStateAction(this.currentState, StateActionType.OnFixUpdate, dt);
-		}
-		public void Destroy()
-		{
-			if (this.currentState == null)
-				return;
-
-			ProcessStateAction(this.currentState, StateActionType.OnDestroy);
-			//, (FSMAction action) =>
-			//{
-			//	action.OnDestroy();
-			//});
-		}
-		///<summary>
-		/// This handles the events that is bound to a state and changes
-		/// the state.
-		///</summary>
+		///<summary>Đổi state theo bảng chuyển của state hiện tại.</summary>
 		public void SendEvent(int eventId)
 		{
-			FSMState transitonState = ResolveTransition(eventId);
+			if (transitioning)
+			{
+				pending.Enqueue((eventId, null));
+				return;
+			}
 
-			if (transitonState == null)
-				Debug.LogWarning("The current state has no transition for event " + eventId);
-			else
-				ChangeToState(transitonState);
-
-		}
-
-		public int GetCurrentState()
-		{
 			if (currentState == null)
 			{
-				return 0;
+				Debug.LogWarning($"[FSM {name}] SendEvent({eventId}) trước khi Start.");
+				return;
 			}
-			else
+
+			var target = currentState.GetTransition(eventId);
+			if (target == null)
 			{
-				return currentState.GetId();
+				Debug.LogWarning($"[FSM {name}] State {currentState.GetId()} không có chuyển state cho event {eventId}.");
+				return;
+			}
+
+			ChangeToState(target);
+		}
+
+		///<summary>Gọi trong Update của MonoBehaviour.</summary>
+		public void Update(float dt)
+		{
+			var state = currentState;
+			if (state == null) return;
+
+			var actions = state.GetActions();
+			for (var i = 0; i < actions.Count && currentState == state; i++) actions[i].OnUpdate(dt);
+		}
+
+		///<summary>Gọi trong FixedUpdate của MonoBehaviour.</summary>
+		public void FixUpdate(float dt)
+		{
+			var state = currentState;
+			if (state == null) return;
+
+			var actions = state.GetActions();
+			for (var i = 0; i < actions.Count && currentState == state; i++) actions[i].OnFixUpdate(dt);
+		}
+
+		///<summary>Gọi OnDestroy của action ở mọi state.</summary>
+		public void Destroy()
+		{
+			foreach (var state in stateMap.Values)
+			{
+				var actions = state.GetActions();
+				for (var i = 0; i < actions.Count; i++) actions[i].OnDestroy();
 			}
 		}
 
-		public int GetPreviousState()
+		/// <summary>Id state hiện tại, 0 nếu chưa Start (dùng HasCurrentState để phân biệt với state id 0).</summary>
+		public int GetCurrentState() => currentState == null ? 0 : currentState.GetId();
+
+		/// <summary>Id state trước đó, 0 nếu chưa có.</summary>
+		public int GetPreviousState() => previousState == null ? 0 : previousState.GetId();
+
+		private void RunPending()
 		{
-			if (previousState == null)
+			transitioning = true;
+			try
 			{
-				return 0;
+				var chained = 0;
+				while (pending.Count > 0)
+				{
+					var (eventId, state) = pending.Dequeue();
+					if (state == null)
+					{
+						state = currentState?.GetTransition(eventId);
+						if (state == null)
+						{
+							Debug.LogWarning($"[FSM {name}] State {GetCurrentState()} không có chuyển state cho event {eventId}.");
+							continue;
+						}
+					}
+
+					if (++chained > MaxChainedTransitions)
+					{
+						Debug.LogError($"[FSM {name}] Hơn {MaxChainedTransitions} lần đổi state liên tiếp trong OnEnter/OnExit, có thể bị lặp vô hạn. Dừng ở state {GetCurrentState()}.");
+						pending.Clear();
+						break;
+					}
+
+					if (currentState != null)
+					{
+						var exitActions = currentState.GetActions();
+						for (var i = 0; i < exitActions.Count; i++) exitActions[i].OnExit();
+					}
+
+					previousState = currentState;
+					currentState = state;
+
+					var enterActions = state.GetActions();
+					for (var i = 0; i < enterActions.Count; i++) enterActions[i].OnEnter();
+				}
 			}
-
-			return previousState.GetId();
-		}
-		/// <summary>
-		/// This gets the next state from the current state.
-		/// </summary>
-		/// <returns>The transition.</returns>
-		/// <param name="eventId">Event identifier.</param>
-		private FSMState ResolveTransition(int eventId)
-		{
-			FSMState transitionState = this.currentState.GetTransition(eventId);
-
-			if (transitionState == null)
-				return null;
-			else
-				return transitionState;
+			catch
+			{
+				pending.Clear();
+				throw;
+			}
+			finally
+			{
+				transitioning = false;
+			}
 		}
 	}
-
-	enum StateActionType : byte
-	{
-		OnEnter = 1,
-		OnExit = 2,
-		OnUpdate = 3,
-		OnFixUpdate = 4,
-		OnDestroy = 5
-	}
-
 }
